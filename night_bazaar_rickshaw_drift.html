@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Night Bazaar Rickshaw Drift</title>
+<style>
+  *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050914;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#fff}
+  #game{display:block;width:100%;height:100%;touch-action:none}
+  #hud{position:fixed;inset:0;pointer-events:none}
+  .top{position:absolute;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+  .brand,.stats{background:#07101dcc;border:1px solid #8bdcff44;backdrop-filter:blur(10px);border-radius:14px;padding:10px 13px;box-shadow:0 0 22px #00bfff18}
+  .brand b{display:block;font-size:13px;letter-spacing:2px;color:#8ce8ff}.brand span{font-size:11px;color:#aab8ca}
+  .stats{text-align:right;font-size:12px;color:#a9bdd2}.stats strong{font-size:20px;color:#fff}
+  #restart{pointer-events:auto;border:1px solid #77e7ff88;color:white;background:#10273bdc;border-radius:11px;padding:9px 13px;font-weight:700}
+  #hint{position:absolute;top:88px;left:50%;transform:translateX(-50%);white-space:nowrap;color:#c5d8e8;background:#07101dbb;border-radius:20px;padding:7px 12px;font-size:11px}
+  #controls{position:absolute;bottom:20px;left:0;right:0;display:flex;justify-content:space-between;padding:0 22px;pointer-events:none}
+  .pad{display:flex;gap:10px;align-items:flex-end}.ctrl{pointer-events:auto;width:60px;height:60px;border-radius:18px;border:1px solid #a4eaff77;background:#071b2bcc;color:#fff;font-size:24px;font-weight:800;box-shadow:0 0 20px #00c8ff22;touch-action:none}
+  .ctrl.wide{width:82px;font-size:13px;letter-spacing:1px}.ctrl:active,.ctrl.active{background:#087eaa}
+  #overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#02071399;backdrop-filter:blur(5px);z-index:5}
+  .card{width:min(88vw,420px);padding:26px;border-radius:22px;border:1px solid #74dfff66;background:linear-gradient(145deg,#10263bea,#07101df2);text-align:center;box-shadow:0 20px 70px #0009}
+  .card h1{font-size:26px;line-height:1.1;margin:0 0 8px;letter-spacing:1px}.card p{color:#bfd0df;font-size:13px;line-height:1.6}.card button{background:linear-gradient(90deg,#00a9d8,#4ce0d0);border:0;border-radius:12px;padding:13px 25px;font-weight:900;color:#03111b;font-size:14px}
+  @media(min-width:800px){#controls{opacity:.82}.ctrl{width:66px;height:66px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div class="top">
+  <div class="brand"><b>BAZAAR DRIFT</b><span>3D NIGHT RIDE</span></div>
+  <div style="display:flex;gap:8px;align-items:flex-start"><div class="stats">SPEED<br><strong id="speed">0</strong> km/h</div><button id="restart">↻ Restart</button></div>
+ </div>
+ <div id="hint">ARROWS / A-D to steer · SPACE to drift</div>
+ <div id="controls">
+  <div class="pad"><button class="ctrl" data-key="left">◀</button><button class="ctrl" data-key="right">▶</button></div>
+  <div class="pad"><button class="ctrl wide" data-key="drift">DRIFT</button><button class="ctrl" data-key="up">▲</button></div>
+ </div>
+</div>
+<div id="overlay"><div class="card"><h1>🌙 NIGHT BAZAAR<br>DRIFT</h1><p>Take your auto-rickshaw through a glowing night market. Steer through the streets, hold drift to slide around corners, and enjoy the ride.</p><p><b>Keyboard:</b> ← → or A / D · Space to drift<br><b>Phone:</b> Use the touch controls</p><button id="start">START DRIVING</button></div></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const canvas=document.querySelector('#game');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.15;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x071020);
+scene.fog=new THREE.FogExp2(0x091326,0.0105);
+const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,450);
+camera.position.set(0,7,13);
+const clock=new THREE.Clock();
+scene.add(new THREE.HemisphereLight(0x91bfff,0x211522,1.35));
+const moon=new THREE.DirectionalLight(0x9bcaff,2.1);moon.position.set(-15,25,12);moon.castShadow=true;moon.shadow.mapSize.set(1024,1024);scene.add(moon);
+const mat=(color,rough=.8,metal=0)=>new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal});
+const asphalt=mat(0x202a34,.98),lineMat=mat(0x9aa9ad),wallMats=[mat(0x6a4140),mat(0x5b4b37),mat(0x344c55),mat(0x72583e)],gold=mat(0xffc45b,.35,.3),rubber=mat(0x11151a),chrome=mat(0xb9cbd0,.22,.85);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(260,260),mat(0x101b26));ground.rotation.x=-Math.PI/2;ground.position.y=-.12;ground.receiveShadow=true;scene.add(ground);
+
+// A broad looping market road with subtle lane markings.
+const road=new THREE.Mesh(new THREE.PlaneGeometry(24,240),asphalt);road.rotation.x=-Math.PI/2;road.position.set(0,0,-75);road.receiveShadow=true;scene.add(road);
+for(let z=35;z>-190;z-=12){const dash=new THREE.Mesh(new THREE.BoxGeometry(.16,.025,5),lineMat);dash.position.set(0,.025,z);scene.add(dash)}
+for(const x of [-11.6,11.6]){const curb=new THREE.Mesh(new THREE.BoxGeometry(.45,.32,240),mat(0x4c5961));curb.position.set(x,.12,-75);scene.add(curb)}
+// Wet-looking patches on road.
+for(let i=0;i<55;i++){const p=new THREE.Mesh(new THREE.CircleGeometry(.35+Math.random()*1.2,12),new THREE.MeshBasicMaterial({color:0x527080,transparent:true,opacity:.08}));p.rotation.x=-Math.PI/2;p.position.set((Math.random()-.5)*20,.018,Math.random()*220-180);p.scale.y=.35;scene.add(p)}
+
+function box(parent,w,h,d,material,x,y,z){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m}
+function glow(color,intensity=2){return new THREE.MeshBasicMaterial({color})}
+function makeBuilding(x,z,side,index){
+ const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
+ const w=5+Math.random()*3,h=5+Math.random()*8,d=7+Math.random()*5;
+ box(g,w,h,d,wallMats[index%wallMats.length],0,h/2,0);
+ box(g,w+.3,.35,d+.3,mat(0x242b37),0,h+.1,0);
+ // lit windows
+ for(let yy=1.5;yy<h-1;yy+=2.1)for(let xx=-w/2+1;xx<w/2-.4;xx+=1.65){
+  const win=box(g,.75,1.05,.08,glow(Math.random()>.3?0xffbd63:0x5edcff),xx,yy,side<0?d/2+.055:-d/2-.055);
+  const frame=box(g,.9,1.2,.06,mat(0x282e39),xx,yy,side<0?d/2+.025:-d/2-.025);
+  frame.position.z=win.position.z-.025;
+ }
+ // awning and shop front
+ const aw=box(g,w+.5,.22,2.2,mat(index%2?0x9b3440:0x137c88),0,2.8,side<0?d/2+1:-d/2-1);
+ aw.rotation.x=side<0?-.08:.08;
+ const sign=box(g,w*.75,.65,.14,glow(index%2?0xff5d8f:0x39e5ff),0,3.8,side<0?d/2+.12:-d/2-.12);
+ // stall counter
+ box(g,w*.72,.85,1.2,mat(0x583a2c),0,.55,side<0?d/2+2.3:-d/2-2.3);
+ for(let k=0;k<4;k++){const fruit=new THREE.Mesh(new THREE.SphereGeometry(.18,8,8),mat([0xffc44e,0xe64f54,0x5ecb83,0x9c7aff][k]));fruit.position.set(-w*.25+k*.45,1.08,side<0?d/2+2.3:-d/2-2.3);g.add(fruit)}
+ // string lights
+ for(let k=0;k<7;k++){const bulb=new THREE.Mesh(new THREE.SphereGeometry(.11,8,8),glow(k%2?0xffd66b:0x6ceaff));bulb.position.set(-w/2+k*w/6,h+1.1,side<0?d/2+1:-d/2-1);g.add(bulb)}
+}
+for(let i=0;i<18;i++){const z=26-i*12;makeBuilding(-17-(Math.random()*2),z,-1,i);makeBuilding(17+Math.random()*2,z,1,i+1)}
+
+// Clock tower landmark at the far end of the bazaar.
+const tower=new THREE.Group();tower.position.set(0,0,-115);scene.add(tower);
+box(tower,7,19,7,mat(0x79614b),0,9.5,0);
+box(tower,8,1,8,mat(0x3c4651),0,19,0);
+const roof=new THREE.Mesh(new THREE.ConeGeometry(5.5,6,4),mat(0x263b4b));roof.position.y=22;roof.rotation.y=Math.PI/4;tower.add(roof);
+for(const s of [-1,1])for(const t of [-1,1]){
+ const face=new THREE.Mesh(new THREE.CircleGeometry(1.65,32),mat(0xf1dfb5,.7));face.position.set(s*3.54,15.2,t*3.54);face.rotation.y=Math.atan2(s,t);tower.add(face);
+ const rim=new THREE.Mesh(new THREE.TorusGeometry(1.68,.13,8,32),gold);rim.position.copy(face.position);rim.rotation.copy(face.rotation);tower.add(rim);
+ const hand1=box(tower,.09,1.1,.08,mat(0x242b35),s*3.54,15.2,t*3.6);hand1.rotation.z=.45;
+ const hand2=box(tower,.08,.8,.08,mat(0x242b35),s*3.54,15.2,t*3.6);hand2.rotation.z=-.8;
+}
+
+// Street lamps and hanging lanterns.
+for(let z=28;z>-180;z-=17)for(const x of [-12.5,12.5]){
+ const pole=box(scene,.16,5,.16,mat(0x313d4b),x,2.5,z);
+ const arm=box(scene,1.1,.12,.12,mat(0x313d4b),x+(x<0?.45:-.45),4.8,z);
+ const lamp=new THREE.PointLight(0xffbd75,18,15,2);lamp.position.set(x+(x<0?.9:-.9),4.6,z);scene.add(lamp);
+ const bulb=new THREE.Mesh(new THREE.SphereGeometry(.22,10,10),glow(0xffd18a));bulb.position.copy(lamp.position);scene.add(bulb);
+}
+
+// Auto-rickshaw model: curved canopy, rounded cabin, three real wheels.
+const car=new THREE.Group();scene.add(car);
+const bodyMat=mat(0x08a77c,.3,.2),darkGreen=mat(0x075c4c,.35,.15),glass= new THREE.MeshStandardMaterial({color:0x9bdde7,metalness:.15,roughness:.12,transparent:true,opacity:.45});
+const lower=new THREE.Mesh(new THREE.CylinderGeometry(1.05,1.12,2.7,24,1,false),bodyMat);lower.rotation.z=Math.PI/2;lower.position.y=1.05;car.add(lower);
+const front=box(car,1.95,.75,1.25,bodyMat,0,1.35,-1.05);front.rotation.x=-.1;
+const nose=new THREE.Mesh(new THREE.SphereGeometry(.95,20,14),bodyMat);nose.scale.set(1,.62,.65);nose.position.set(0,1.25,-1.55);car.add(nose);
+const cabin=new THREE.Mesh(new THREE.CylinderGeometry(1.03,1.02,1.65,24,1,true,0,Math.PI),darkGreen);cabin.rotation.x=Math.PI/2;cabin.position.set(0,2.35,.2);cabin.scale.set(1.25,1,1);car.add(cabin);
+const canopy=new THREE.Mesh(new THREE.SphereGeometry(1,24,16,0,Math.PI*2,0,Math.PI/2),bodyMat);canopy.scale.set(1.35,.72,1.5);canopy.position.set(0,2.8,.15);car.add(canopy);
+const wind=new THREE.Mesh(new THREE.PlaneGeometry(1.55,1.05),glass);wind.position.set(0,2.05,-1.22);wind.rotation.x=-.12;car.add(wind);
+box(car,2.35,.12,2.5,chrome,0,.53,0);
+for(const x of [-.96,.96]){const head=new THREE.Mesh(new THREE.SphereGeometry(.19,12,10),glow(0xfff0bf));head.position.set(x,1.32,-2.05);car.add(head);const l=new THREE.PointLight(0xffe6b0,5,12);l.position.copy(head.position);car.add(l)}
+for(const x of [-.82,.82]){const tail=new THREE.Mesh(new THREE.BoxGeometry(.25,.28,.08),glow(0xff263c));tail.position.set(x,1.1,1.35);car.add(tail)}
+const wheels=[];
+function wheel(x,z){const w=new THREE.Mesh(new THREE.TorusGeometry(.48,.17,12,24),rubber);w.rotation.y=Math.PI/2;w.position.set(x,.65,z);car.add(w);const hub=new THREE.Mesh(new THREE.CylinderGeometry(.22,.22,.18,16),chrome);hub.rotation.z=Math.PI/2;hub.position.copy(w.position);car.add(hub);wheels.push(w)}
+wheel(-1.12,-1.05);wheel(1.12,-1.05);wheel(0,1.15);
+car.position.set(0,0,8);
+
+// Rain and drifting smoke particles.
+const particles=[];
+function puff(x,y,z,color,size,life){const m=new THREE.Mesh(new THREE.SphereGeometry(size,7,6),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.5}));m.position.set(x,y,z);scene.add(m);particles.push({m,life,max:life,v:new THREE.Vector3((Math.random()-.5)*.8,Math.random()*.8,(Math.random()-.5)*.8)})}
+const rainGeo=new THREE.BufferGeometry(),rainN=500,rainPos=new Float32Array(rainN*3);
+for(let i=0;i<rainN;i++){rainPos[i*3]=(Math.random()-.5)*45;rainPos[i*3+1]=Math.random()*22;rainPos[i*3+2]=Math.random()*65-35}
+rainGeo.setAttribute('position',new THREE.BufferAttribute(rainPos,3));
+const rain=new THREE.Points(rainGeo,new THREE.PointsMaterial({color:0x9ccce8,size:.075,transparent:true,opacity:.48}));scene.add(rain);
+
+let started=false,speed=0,steer=0,drifting=false,score=0,heading=0,keys={};
+const pressed={left:false,right:false,up:false,drift:false};
+function reset(){car.position.set(0,0,8);heading=0;speed=0;steer=0;score=0;document.querySelector('#speed').textContent='0';particles.forEach(p=>scene.remove(p.m));particles.length=0}
+document.querySelector('#restart').onclick=reset;
+document.querySelector('#start').onclick=()=>{started=true;document.querySelector('#overlay').style.display='none';clock.getDelta()};
+addEventListener('keydown',e=>{keys[e.code]=true;if(['ArrowLeft','ArrowRight','ArrowUp','Space'].includes(e.code))e.preventDefault()});
+addEventListener('keyup',e=>keys[e.code]=false);
+document.querySelectorAll('.ctrl').forEach(b=>{
+ const k=b.dataset.key;
+ const on=e=>{e.preventDefault();pressed[k]=true;b.classList.add('active')};
+ const off=e=>{e.preventDefault();pressed[k]=false;b.classList.remove('active')};
+ b.addEventListener('pointerdown',on);['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,off));
+});
+function input(k){if(k==='left')return !!(keys.ArrowLeft||keys.KeyA||pressed.left);if(k==='right')return !!(keys.ArrowRight||keys.KeyD||pressed.right);if(k==='up')return !!(keys.ArrowUp||keys.KeyW||pressed.up);return !!(keys.Space||pressed.drift)}
+function animate(){
+ requestAnimationFrame(animate);
+ const dt=Math.min(clock.getDelta(),.035);
+ if(started){
+  const go=input('up');drifting=input('drift');
+  speed=THREE.MathUtils.damp(speed,go?19:8,go?1.5:0.35,dt); // cruising speed
+  const turn=(input('left')?-1:0)+(input('right')?1:0);
+  steer=THREE.MathUtils.damp(steer,turn,.16,dt);
+  heading+=steer*dt*(drifting?1.65:.9)*Math.min(speed/10,1.6);
+  car.rotation.y=THREE.MathUtils.damp(car.rotation.y,heading+(drifting?-steer*.22:0),7,dt);
+  const dx=Math.sin(heading)*speed*dt;
+  car.position.x=THREE.MathUtils.clamp(car.position.x+dx,-8.7,8.7);
+  car.position.z-=speed*dt*.52;
+  if(car.position.z < -145)car.position.z=12;
+  wheels.forEach(w=>w.rotation.x-=speed*dt*1.6);
+  document.querySelector('#speed').textContent=Math.round(speed*4.2);
+  if(drifting&&Math.abs(steer)>.1&&Math.random()<.8){puff(car.position.x+(Math.random()-.5)*1.8,.45,car.position.z+1.5,0xb9d7e5,.22+Math.random()*.18,.8+Math.random()*.5);score+=dt}
+ }
+ // chase camera
+ const behind=new THREE.Vector3(car.position.x*.48,5.6,car.position.z+10.5);
+ camera.position.lerp(behind,1-Math.pow(.001,dt));
+ const look=new THREE.Vector3(car.position.x*.45,1.4,car.position.z-7);
+ camera.lookAt(look);
+ // particle updates
+ for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.m.position.addScaledVector(p.v,dt);p.m.scale.multiplyScalar(1+dt*.7);p.m.material.opacity=Math.max(0,p.life/p.max*.42);if(p.life<=0){scene.remove(p.m);p.m.geometry.dispose();p.m.material.dispose();particles.splice(i,1)}}
+ const a=rainGeo.attributes.position;for(let i=0;i<rainN;i++){a.array[i*3+1]-=dt*17;if(a.array[i*3+1]<0){a.array[i*3+1]=20;a.array[i*3+2]=car.position.z+(Math.random()-.5)*60}}a.needsUpdate=true;
+ renderer.render(scene,camera);
+}
+animate();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.7))});
+</script>
+</body>
+</html>
